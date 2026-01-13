@@ -64,36 +64,6 @@ class AudioFlangerWithOscillation:
                         "display": "slider",
                     },
                 ),
-                "oscillate": (["no", "yes"],),
-                "osc_rate": (
-                    "FLOAT",
-                    {
-                        "default": 0.25,
-                        "min": 0.01,
-                        "max": 5.0,
-                        "step": 0.01,
-                    },
-                ),
-                "osc_rate_amount": (
-                    "FLOAT",
-                    {
-                        "default": 0.3,
-                        "min": 0.0,
-                        "max": 2.0,
-                        "step": 0.01,
-                        "display": "slider",
-                    },
-                ),
-                "osc_depth_amount": (
-                    "FLOAT",
-                    {
-                        "default": 0.25,
-                        "min": 0.0,
-                        "max": 0.8,
-                        "step": 0.01,
-                        "display": "slider",
-                    },
-                ),
                 "static_mode": (["off", "on"],),
                 "save_preset": (["no", "yes"],),
                 "preset_filename": (
@@ -167,10 +137,11 @@ class AudioFlangerWithOscillation:
         mix,
         feedback,
         centre_delay_ms,
-        oscillate,
-        osc_rate,
-        osc_rate_amount,
-        osc_depth_amount,
+        # NOTE: legacy inputs kept for backward compatibility with older workflows.
+        oscillate: str = "no",
+        osc_rate: float = 0.25,
+        osc_rate_amount: float = 0.3,
+        osc_depth_amount: float = 0.25,
         static_mode,
         save_preset,
         preset_filename,
@@ -185,28 +156,21 @@ class AudioFlangerWithOscillation:
         mix = float(mix)
         feedback = float(feedback)
         centre_delay_ms = float(centre_delay_ms)
-        osc_rate = float(osc_rate)
-        osc_rate_amount = float(osc_rate_amount)
-        osc_depth_amount = float(osc_depth_amount)
+        # Oscillation controls removed (kept as ignored legacy inputs).
 
         num_samples = int(wf_bct.shape[-1])
         duration = num_samples / float(sample_rate)
         block_size = 1024
 
         if static_mode == "on":
+            # True static mode: fixed delay (no LFO excursion).
+            mod_rate = np.full(num_samples, rate, dtype=np.float32)
+            mod_depth = np.zeros(num_samples, dtype=np.float32)
+        else:
+            # Core flanger modulation only (rate/depth are stable over time).
+            _ = duration  # retained for potential future modulation features
             mod_rate = np.full(num_samples, rate, dtype=np.float32)
             mod_depth = np.full(num_samples, depth, dtype=np.float32)
-        else:
-            mod_rate, mod_depth = self.generate_modulation_envelopes(
-                oscillate=oscillate,
-                base_rate=rate,
-                base_depth=depth,
-                osc_rate=osc_rate,
-                osc_rate_amount=osc_rate_amount,
-                osc_depth_amount=osc_depth_amount,
-                duration=duration,
-                num_samples=num_samples,
-            )
 
         out_bct = wf_bct.copy()
         for b in range(out_bct.shape[0]):
@@ -230,10 +194,6 @@ class AudioFlangerWithOscillation:
                     "mix": mix,
                     "feedback": feedback,
                     "centre_delay_ms": centre_delay_ms,
-                    "oscillate": oscillate,
-                    "osc_rate": osc_rate,
-                    "osc_rate_amount": osc_rate_amount,
-                    "osc_depth_amount": osc_depth_amount,
                     "static_mode": static_mode,
                 },
                 str(preset_filename).strip(),
@@ -241,28 +201,8 @@ class AudioFlangerWithOscillation:
 
         return (self._pack_audio(out_bct, sample_rate, audio_dict, torch_device),)
 
-    def generate_modulation_envelopes(
-        self,
-        oscillate: str,
-        base_rate: float,
-        base_depth: float,
-        osc_rate: float,
-        osc_rate_amount: float,
-        osc_depth_amount: float,
-        duration: float,
-        num_samples: int,
-    ):
-        if oscillate == "yes":
-            t = np.linspace(0.0, duration, num_samples, endpoint=False, dtype=np.float32)
-            mod_rate = base_rate + np.sin(2 * np.pi * osc_rate * t) * osc_rate_amount
-            mod_depth = base_depth + np.cos(2 * np.pi * osc_rate * t) * osc_depth_amount
-            mod_rate = np.clip(mod_rate, 0.01, 5.0).astype(np.float32, copy=False)
-            mod_depth = np.clip(mod_depth, 0.0, 1.0).astype(np.float32, copy=False)
-        else:
-            mod_rate = np.full(num_samples, base_rate, dtype=np.float32)
-            mod_depth = np.full(num_samples, base_depth, dtype=np.float32)
-
-        return mod_rate, mod_depth
+    # NOTE: Older versions exposed a secondary "oscillation" modulation of rate/depth.
+    # That feature has been removed due to audible digital artifacts.
 
     def apply_flanger_blockwise(
         self,
@@ -358,12 +298,30 @@ class AudioFlangerWithOscillation:
 
     def save_preset_to_json(self, data: dict, filename: str):
         try:
-            preset_dir = os.path.join(os.path.dirname(__file__), "presets")
+            # Prefer ComfyUI's output directory so presets are easy to find.
+            # Fallback to the local node folder if ComfyUI APIs aren't available.
+            preset_root: Optional[str] = None
+            try:
+                import folder_paths  # type: ignore
+
+                get_out = getattr(folder_paths, "get_output_directory", None)
+                if callable(get_out):
+                    preset_root = str(get_out())
+                else:
+                    preset_root = getattr(folder_paths, "output_directory", None)
+            except Exception:
+                preset_root = None
+
+            if preset_root and isinstance(preset_root, str) and preset_root.strip():
+                preset_dir = os.path.join(preset_root, "ComfyAudioFlanger", "presets")
+            else:
+                preset_dir = os.path.join(os.path.dirname(__file__), "presets")
+
             os.makedirs(preset_dir, exist_ok=True)
 
             data = dict(data)
             data["saved_at"] = datetime.now().isoformat()
-            data["node_version"] = "1.0.0"
+            data["node_version"] = "1.0.2"
 
             filename = "".join(c for c in filename if c.isalnum() or c in (" ", "-", "_")).strip()
             if not filename:

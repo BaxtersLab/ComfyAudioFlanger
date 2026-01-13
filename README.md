@@ -1,6 +1,6 @@
 # 🌀 ComfyAudio Flanger
 
-A professional-grade flanger effect node for ComfyUI with advanced modulation capabilities, static mode, and preset management.
+A clean, musical flanger effect node for ComfyUI with static mode and preset management.
 
 ## Features
 
@@ -13,25 +13,15 @@ A professional-grade flanger effect node for ComfyUI with advanced modulation ca
   - Negative values produce more metallic, hollow tones
 - **Centre Delay** (0.0 - 20.0 ms): Base delay time around which the modulation occurs
 
-### 🌀 Oscillation Controls
-Create dynamic, evolving flanger effects by modulating the flanger parameters themselves:
-
-- **Oscillate** (yes/no): Enable/disable parameter oscillation
-- **Osc Rate** (0.01 - 5.0 Hz): Speed of the secondary modulation
-- **Osc Rate Amount** (0.0 - 2.0): How much the flanger rate varies over time
-- **Osc Depth Amount** (0.0 - 0.8): How much the flanger depth varies over time
-
-The oscillation uses phase-coherent sine/cosine LFOs (90° offset) for smooth, musical movement.
-
 ### 🎚 Static Mode
-- **Static Mode** (on/off): When enabled, bypasses all modulation for a fixed delay effect
-- Useful for precise delay effects without movement
+- **Static Mode** (on/off): When enabled, uses a fixed delay (no LFO sweep)
+- Useful for comb-filter style tones without movement
 
 ### 💾 Preset Management
 - **Save Preset** (yes/no): Save current settings to a JSON file
 - **Preset Filename**: Custom name for your preset
 - Presets include all parameters plus metadata (timestamp, version)
-- Saved to `presets/` directory within the node folder
+- Saved to `output/ComfyAudioFlanger/presets/` (falls back to the node's `presets/` folder if ComfyUI paths aren't available)
 
 ## Technical Details
 
@@ -40,7 +30,7 @@ The oscillation uses phase-coherent sine/cosine LFOs (90° offset) for smooth, m
 - Block-wise processing (1024 samples) with parameter smoothing to prevent clicks/pops
 - 70% smoothing factor between blocks for seamless parameter transitions
 - Feedback limiting to prevent runaway amplification
-- Phase-coherent LFO modulation using sine/cosine waves
+- Sine LFO modulation (static mode uses a fixed delay)
 
 ### Audio Processing
 - Supports mono and stereo audio (processes each channel independently)
@@ -61,7 +51,6 @@ The oscillation uses phase-coherent sine/cosine LFOs (90° offset) for smooth, m
 - Mix: 0.5
 - Feedback: 0.2
 - Centre Delay: 7 ms
-- Oscillate: No
 
 ### Jet Flanger
 - Rate: 0.8 Hz
@@ -69,18 +58,6 @@ The oscillation uses phase-coherent sine/cosine LFOs (90° offset) for smooth, m
 - Mix: 0.6
 - Feedback: 0.6
 - Centre Delay: 5 ms
-- Oscillate: No
-
-### Evolving Flanger
-- Rate: 0.4 Hz
-- Depth: 0.6
-- Mix: 0.5
-- Feedback: 0.3
-- Centre Delay: 10 ms
-- Oscillate: Yes
-- Osc Rate: 0.2 Hz
-- Osc Rate Amount: 0.4
-- Osc Depth Amount: 0.3
 
 ### Through-Zero Flanger
 - Rate: 0.3 Hz
@@ -88,11 +65,11 @@ The oscillation uses phase-coherent sine/cosine LFOs (90° offset) for smooth, m
 - Mix: 0.7
 - Feedback: -0.4 (negative for through-zero effect)
 - Centre Delay: 3 ms
-- Oscillate: No
 
 ## Dependencies
 - NumPy
-- SciPy
+
+Torch is used only if ComfyUI provides audio as tensors.
 
 ## Installation
 Place the `ComfyAudioFlanger` folder in your ComfyUI `custom_nodes` directory and restart ComfyUI.
@@ -101,8 +78,8 @@ Place the `ComfyAudioFlanger` folder in your ComfyUI `custom_nodes` directory an
 - **Category**: audio/effects
 - **Input**: AUDIO
 - **Output**: AUDIO
-- **Display Name**: 🌀 Flanger (Static + Osc) 🌀
+- **Display Name**: 🌀 Flanger (Static) 🌀
 - **Color**: Light Blue (#ADD8E6)
 
 ## Version
-1.0.0
+1.0.2
