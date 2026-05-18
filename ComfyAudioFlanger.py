@@ -7,7 +7,7 @@ import numpy as np
 
 try:
     import torch
-except Exception:  # torch should exist in ComfyUI, but keep import-safe
+except Exception:
     torch = None
 
 
@@ -19,63 +19,35 @@ class AudioFlangerWithOscillation:
                 "audio": ("AUDIO",),
                 "rate": (
                     "FLOAT",
-                    {
-                        "default": 0.5,
-                        "min": 0.01,
-                        "max": 5.0,
-                        "step": 0.01,
-                    },
+                    {"default": 0.5, "min": 0.01, "max": 5.0, "step": 0.01},
                 ),
                 "depth": (
                     "FLOAT",
-                    {
-                        "default": 0.7,
-                        "min": 0.0,
-                        "max": 1.0,
-                        "step": 0.01,
-                        "display": "slider",
-                    },
+                    {"default": 0.7, "min": 0.0, "max": 1.0, "step": 0.01, "display": "slider"},
                 ),
                 "mix": (
                     "FLOAT",
-                    {
-                        "default": 0.5,
-                        "min": 0.0,
-                        "max": 1.0,
-                        "step": 0.01,
-                    },
+                    {"default": 0.5, "min": 0.0, "max": 1.0, "step": 0.01, "display": "slider"},
                 ),
                 "feedback": (
                     "FLOAT",
-                    {
-                        "default": 0.2,
-                        "min": -0.95,
-                        "max": 0.95,
-                        "step": 0.01,
-                    },
+                    {"default": 0.2, "min": -0.95, "max": 0.95, "step": 0.01, "display": "slider"},
                 ),
                 "centre_delay_ms": (
                     "FLOAT",
-                    {
-                        "default": 7.0,
-                        "min": 0.0,
-                        "max": 20.0,
-                        "step": 0.1,
-                        "display": "slider",
-                    },
+                    {"default": 7.0, "min": 0.0, "max": 20.0, "step": 0.1, "display": "slider"},
                 ),
                 "static_mode": (["off", "on"],),
                 "save_preset": (["no", "yes"],),
                 "preset_filename": (
                     "STRING",
-                    {
-                        "default": "my_flanger_preset",
-                    },
+                    {"default": "my_flanger_preset"},
                 ),
             }
         }
 
     RETURN_TYPES = ("AUDIO",)
+    RETURN_NAMES = ("audio",)
     FUNCTION = "process"
     CATEGORY = "audio/effects"
 
@@ -102,13 +74,11 @@ class AudioFlangerWithOscillation:
         if wf_np.ndim == 1:
             wf_np = wf_np[None, None, :]
         elif wf_np.ndim == 2:
-            # Prefer (channels, samples) when plausible
             if wf_np.shape[0] <= 8 and wf_np.shape[1] > wf_np.shape[0]:
                 wf_np = wf_np[None, :, :]
             else:
                 wf_np = wf_np.T[None, :, :]
         elif wf_np.ndim == 3:
-            # Assume either (batch, channels, samples) or (batch, samples, channels)
             if not (wf_np.shape[1] <= 8 and wf_np.shape[2] > wf_np.shape[1]):
                 wf_np = np.transpose(wf_np, (0, 2, 1))
         else:
@@ -116,7 +86,8 @@ class AudioFlangerWithOscillation:
 
         return wf_np.astype(np.float32, copy=False), sample_rate, audio_dict, torch_device
 
-    def _pack_audio(self, waveform_np_bct: np.ndarray, sample_rate: int, audio_dict: Optional[dict], torch_device: Optional[Any]) -> Any:
+    def _pack_audio(self, waveform_np_bct: np.ndarray, sample_rate: int,
+                    audio_dict: Optional[dict], torch_device: Optional[Any]) -> Any:
         if audio_dict is None:
             return waveform_np_bct
         if torch is not None:
@@ -137,14 +108,15 @@ class AudioFlangerWithOscillation:
         mix,
         feedback,
         centre_delay_ms,
-        # NOTE: legacy inputs kept for backward compatibility with older workflows.
+        static_mode,
+        save_preset,
+        preset_filename,
+        # Legacy keyword args kept for backward compat with older saved workflows.
+        # Not exposed in INPUT_TYPES — ComfyUI will never pass these.
         oscillate: str = "no",
         osc_rate: float = 0.25,
         osc_rate_amount: float = 0.3,
         osc_depth_amount: float = 0.25,
-        static_mode,
-        save_preset,
-        preset_filename,
     ):
         wf_bct, sample_rate, audio_dict, torch_device = self._extract_audio(audio)
 
@@ -156,37 +128,22 @@ class AudioFlangerWithOscillation:
         mix = float(mix)
         feedback = float(feedback)
         centre_delay_ms = float(centre_delay_ms)
-        # Oscillation controls removed (kept as ignored legacy inputs).
-
-        num_samples = int(wf_bct.shape[-1])
-        duration = num_samples / float(sample_rate)
-        block_size = 1024
-
-        if static_mode == "on":
-            # True static mode: fixed delay (no LFO excursion).
-            mod_rate = np.full(num_samples, rate, dtype=np.float32)
-            mod_depth = np.zeros(num_samples, dtype=np.float32)
-        else:
-            # Core flanger modulation only (rate/depth are stable over time).
-            _ = duration  # retained for potential future modulation features
-            mod_rate = np.full(num_samples, rate, dtype=np.float32)
-            mod_depth = np.full(num_samples, depth, dtype=np.float32)
+        effective_depth = 0.0 if static_mode == "on" else depth
 
         out_bct = wf_bct.copy()
         for b in range(out_bct.shape[0]):
-            out_bct[b] = self.apply_flanger_blockwise(
+            out_bct[b] = self._apply_flanger(
                 samples=wf_bct[b],
                 sample_rate=sample_rate,
-                mod_rate=mod_rate,
-                mod_depth=mod_depth,
+                rate=rate,
+                depth=effective_depth,
                 mix=mix,
                 feedback=feedback,
                 centre_delay_ms=centre_delay_ms,
-                block_size=block_size,
             )
 
         if save_preset == "yes" and str(preset_filename).strip():
-            self.save_preset_to_json(
+            self._save_preset(
                 {
                     "effect": "Flanger",
                     "rate": rate,
@@ -201,109 +158,75 @@ class AudioFlangerWithOscillation:
 
         return (self._pack_audio(out_bct, sample_rate, audio_dict, torch_device),)
 
-    # NOTE: Older versions exposed a secondary "oscillation" modulation of rate/depth.
-    # That feature has been removed due to audible digital artifacts.
-
-    def apply_flanger_blockwise(
+    def _apply_flanger(
         self,
         samples: np.ndarray,
         sample_rate: int,
-        mod_rate: np.ndarray,
-        mod_depth: np.ndarray,
+        rate: float,
+        depth: float,
         mix: float,
         feedback: float,
         centre_delay_ms: float,
-        block_size: int,
     ) -> np.ndarray:
-        """Pure-Numpy flanger with a modulated delay line.
+        """
+        Flanger with sine LFO and linear-interpolated delay line.
 
-        `samples` is expected to be (channels, samples).
+        samples: (channels, T) float32
+        LFO values are pre-computed as a numpy array; the feedback loop
+        is the only part that must run sample-by-sample (data dependency).
         """
         samples = np.asarray(samples, dtype=np.float32)
-        output = np.zeros_like(samples, dtype=np.float32)
+        num_ch = int(samples.shape[0])
+        num_samp = int(samples.shape[1]) if samples.ndim > 1 else int(samples.shape[0])
+        if samples.ndim == 1:
+            samples = samples[None, :]
 
-        num_channels = int(samples.shape[0])
-        num_samples = int(samples.shape[-1])
+        max_delay_samp = max(2, int(0.020 * sample_rate))  # 20 ms ceiling
+        centre_samp = float(np.clip(centre_delay_ms / 1000.0 * sample_rate, 1.0, max_delay_samp - 1.0))
+        excursion = depth * (max_delay_samp - centre_samp) / 2.0
 
-        max_delay_samples = max(2, int((20.0 / 1000.0) * sample_rate))
-        centre_delay_samples = int((centre_delay_ms / 1000.0) * sample_rate)
-        centre_delay_samples = int(np.clip(centre_delay_samples, 1, max_delay_samples - 1))
+        # Pre-compute LFO over all samples (vectorized — avoids per-sample sin())
+        t = np.arange(num_samp, dtype=np.float64) / sample_rate
+        lfo = np.sin(2.0 * np.pi * rate * t).astype(np.float32)
+        delay_f = np.clip(centre_samp + excursion * lfo, 1.0, max_delay_samp - 1.0)
+        delay_i = delay_f.astype(np.int32)
+        delay_fr = (delay_f - delay_i).astype(np.float32)
 
-        delay_buffers = [np.zeros(max_delay_samples, dtype=np.float32) for _ in range(num_channels)]
-        delay_indices = [0 for _ in range(num_channels)]
+        fb = float(np.clip(feedback, -0.95, 0.95))
+        w_mix = float(np.clip(mix, 0.0, 1.0))
+        dry_mix = 1.0 - w_mix
 
-        prev_rate: Optional[float] = None
-        prev_depth: Optional[float] = None
-        smoothing_factor = 0.7
+        output = np.empty_like(samples)
 
-        for i in range(0, num_samples, int(block_size)):
-            start = i
-            end = min(i + int(block_size), num_samples)
-            block = samples[:, start:end]
-            block_length = int(block.shape[-1])
-            if block_length == 0:
-                continue
+        for ch in range(num_ch):
+            buf = np.zeros(max_delay_samp, dtype=np.float32)
+            w = 0
+            ch_in = samples[ch]
+            ch_out = np.empty(num_samp, dtype=np.float32)
 
-            target_rate = float(np.mean(mod_rate[start:end]))
-            target_depth = float(np.mean(mod_depth[start:end]))
+            for i in range(num_samp):
+                d = int(delay_i[i])
+                fr = float(delay_fr[i])
+                r1 = (w - d) % max_delay_samp
+                r2 = (w - d - 1) % max_delay_samp
+                delayed = (1.0 - fr) * float(buf[r1]) + fr * float(buf[r2])
 
-            if prev_rate is not None:
-                block_rate = smoothing_factor * prev_rate + (1.0 - smoothing_factor) * target_rate
-                block_depth = smoothing_factor * prev_depth + (1.0 - smoothing_factor) * target_depth
-            else:
-                block_rate = target_rate
-                block_depth = target_depth
+                x = float(ch_in[i])
+                v = x + fb * delayed
+                # inline clip — faster than np.clip for scalars
+                buf[w] = v if -1.0 <= v <= 1.0 else (1.0 if v > 0.0 else -1.0)
+                w = (w + 1) % max_delay_samp
+                ch_out[i] = dry_mix * x + w_mix * delayed
 
-            prev_rate = block_rate
-            prev_depth = block_depth
-
-            block_rate = float(np.clip(block_rate, 0.01, 5.0))
-            block_depth = float(np.clip(block_depth, 0.0, 1.0))
-
-            # depth controls excursion around centre delay
-            delay_excursion = block_depth * (max_delay_samples - centre_delay_samples) / 2.0
-
-            for ch in range(num_channels):
-                processed_block = np.zeros(block_length, dtype=np.float32)
-
-                for sample_idx in range(block_length):
-                    global_idx = start + sample_idx
-                    lfo_phase = 2.0 * np.pi * block_rate * (global_idx / float(sample_rate))
-                    lfo_value = float(np.sin(lfo_phase))
-
-                    current_delay = centre_delay_samples + delay_excursion * lfo_value
-                    current_delay = float(np.clip(current_delay, 1.0, max_delay_samples - 1.0))
-
-                    delay_int = int(current_delay)
-                    delay_frac = current_delay - delay_int
-
-                    read_idx1 = (delay_indices[ch] - delay_int) % max_delay_samples
-                    read_idx2 = (delay_indices[ch] - delay_int - 1) % max_delay_samples
-
-                    delayed_sample = (1.0 - delay_frac) * delay_buffers[ch][read_idx1] + delay_frac * delay_buffers[ch][read_idx2]
-
-                    input_sample = float(block[ch, sample_idx])
-
-                    delay_input = input_sample + feedback * float(delayed_sample)
-                    delay_input = float(np.clip(delay_input, -1.0, 1.0))
-
-                    delay_buffers[ch][delay_indices[ch]] = delay_input
-                    delay_indices[ch] = (delay_indices[ch] + 1) % max_delay_samples
-
-                    processed_block[sample_idx] = (1.0 - mix) * input_sample + mix * float(delayed_sample)
-
-                output[ch, start:end] = processed_block
+            output[ch] = ch_out
 
         return output
 
-    def save_preset_to_json(self, data: dict, filename: str):
+    def _save_preset(self, data: dict, filename: str) -> None:
         try:
-            # Prefer ComfyUI's output directory so presets are easy to find.
-            # Fallback to the local node folder if ComfyUI APIs aren't available.
             preset_root: Optional[str] = None
             try:
                 import folder_paths  # type: ignore
-
                 get_out = getattr(folder_paths, "get_output_directory", None)
                 if callable(get_out):
                     preset_root = str(get_out())
@@ -312,7 +235,7 @@ class AudioFlangerWithOscillation:
             except Exception:
                 preset_root = None
 
-            if preset_root and isinstance(preset_root, str) and preset_root.strip():
+            if preset_root and str(preset_root).strip():
                 preset_dir = os.path.join(preset_root, "ComfyAudioFlanger", "presets")
             else:
                 preset_dir = os.path.join(os.path.dirname(__file__), "presets")
@@ -321,7 +244,7 @@ class AudioFlangerWithOscillation:
 
             data = dict(data)
             data["saved_at"] = datetime.now().isoformat()
-            data["node_version"] = "1.0.2"
+            data["node_version"] = "1.1.0"
 
             filename = "".join(c for c in filename if c.isalnum() or c in (" ", "-", "_")).strip()
             if not filename:
@@ -331,5 +254,4 @@ class AudioFlangerWithOscillation:
             with open(path, "w", encoding="utf-8") as f:
                 json.dump(data, f, indent=2)
         except Exception:
-            # keep node execution robust
-            return
+            pass  # keep node execution robust

@@ -1,12 +1,11 @@
-
 from .ComfyAudioFlanger import AudioFlangerWithOscillation
 
-
 NODE_CLASS_MAPPINGS = {
-	"AudioFlangerWithOscillation": AudioFlangerWithOscillation,
+    "ComfyFlanger_AudioFlanger": AudioFlangerWithOscillation,
 }
 
 NODE_DISPLAY_NAME_MAPPINGS = {
-	"AudioFlangerWithOscillation": "Flanger (Static)",
+    "ComfyFlanger_AudioFlanger": "🌀 Flanger (Static) 🌀",
 }
 
+__all__ = ["NODE_CLASS_MAPPINGS", "NODE_DISPLAY_NAME_MAPPINGS"]
